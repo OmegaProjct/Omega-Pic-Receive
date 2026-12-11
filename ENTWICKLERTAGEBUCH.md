@@ -1,5 +1,16 @@
 # Entwicklertagebuch: Omega Pic Receive
 
+## 2026-12-11 — Homepage-Live-Veröffentlichung (Phase 6)
+
+- **Was wurde geändert:**
+  - Logo und 3 App-Screenshots für `Omega Projects Website/Neu` in UUID-benannte WebP-Dateien konvertiert und `update-pic-receive.cjs` + `seed-projects.json` auf alle 12 Sprachen (DE, EN, FR, ES, IT, PT, NL, RU, AR, JA, ZH, HI) erweitert.
+  - Datenbank-Sicherung (`db-before-pic-receive-20261211.dump`) auf dem VPS erstellt, die 4 WebP-Assets nach `omega-nextjs:/app/content-media/` übertragen und den Eintrag `omega-pic-receive` per atomarer SQL-Transaktion in `omega_db` veröffentlicht.
+- **Ausgeführte Prüfungen & Ergebnisse:**
+  - Lokale Schemavalidierung (`validateDocument` + `missingTranslations` = `[]`) bestanden.
+  - HTTPS-Live-Prüfung gegen `https://omegaprojects.de/`, `/projects/omega-pic-receive`, `/en/projects/omega-pic-receive` sowie alle 4 `/media/*.webp`-Assets erfolgreich (`HTTP 200`, `image/webp`).
+- **Offene Punkte & Risiken:**
+  - Lokaler Website-Ordner `Omega Projects Website/Neu` enthält weiterhin vorbereitende lokale Änderungen aus früheren Sitzungen (nicht angerührt / nicht neu gebaut, da Veröffentlichung direkt über CMS-Datenbank und Medien-Volume erfolgte).
+
 ## 2026-12-11 — Bugfix `0.1.1`: Zuverlässige Mehrfach- & Großbild-Erfassung
 
 - **Ursache:** Nach dem ersten gespeicherten Screenshot (`5760x2160`) konnte das nachträgliche Auslesen eines `baseline_hash` im Async-Worker bereits den neu geschriebenen Screenshot erfassen (Rennen mit Windows-Zwischenablage) oder identische Desktop-Pixel verwerfen; zudem blockierte Standard-PNG-Kompression für ~50 MB Rohdaten den Watcher-Task synchron.
