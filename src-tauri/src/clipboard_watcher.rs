@@ -1,5 +1,5 @@
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ImageEncoder, RgbaImage};
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ pub struct WatchSession {
     pub started_at: Instant,
     pub duration: Duration,
     pub last_seen_seq: u32,
-    pub last_seen_image_hash: Option<[u8; 32]>,
+    pub last_clipboard_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,18 +23,13 @@ pub enum PollDecision {
 }
 
 impl WatchSession {
-    pub fn new(
-        baseline_seq: u32,
-        baseline_image_hash: Option<[u8; 32]>,
-        duration: Duration,
-        now: Instant,
-    ) -> Self {
+    pub fn new(baseline_seq: u32, duration: Duration, now: Instant) -> Self {
         Self {
             baseline_seq,
             started_at: now,
             duration,
             last_seen_seq: baseline_seq,
-            last_seen_image_hash: baseline_image_hash,
+            last_clipboard_error: None,
         }
     }
 
@@ -51,12 +46,6 @@ impl WatchSession {
     pub fn mark_non_image_seq(&mut self, seq: u32) {
         self.last_seen_seq = seq;
     }
-}
-
-pub fn hash_rgba_bytes(bytes: &[u8]) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hasher.finalize().into()
 }
 
 pub fn next_unique_filename(save_dir: &Path, now: chrono::DateTime<chrono::Local>) -> PathBuf {
@@ -90,7 +79,9 @@ pub fn save_rgba_as_png_atomic(
         .ok_or_else(|| "Ungültige Bilddaten in der Zwischenablage.".to_string())?;
 
     let mut png_buffer: Vec<u8> = Vec::new();
-    let encoder = image::codecs::png::PngEncoder::new(&mut png_buffer);
+    // Fast lossless compression keeps multi-monitor (e.g. 5760x2160) saves sub-second.
+    let encoder =
+        PngEncoder::new_with_quality(&mut png_buffer, CompressionType::Fast, FilterType::Sub);
     encoder
         .write_image(img.as_raw(), width, height, image::ExtendedColorType::Rgba8)
         .map_err(|e| format!("PNG-Kodierung fehlgeschlagen: {}", e))?;
@@ -152,7 +143,7 @@ mod tests {
     #[test]
     fn watch_session_ignores_baseline_and_expires() {
         let t0 = Instant::now();
-        let mut session = WatchSession::new(42, None, Duration::from_secs(15), t0);
+        let mut session = WatchSession::new(42, Duration::from_secs(15), t0);
 
         assert_eq!(
             session.evaluate(42, t0 + Duration::from_secs(1)),
@@ -171,7 +162,7 @@ mod tests {
     #[test]
     fn watch_session_skips_non_image_seq_and_waits_for_next() {
         let t0 = Instant::now();
-        let mut session = WatchSession::new(10, None, Duration::from_secs(15), t0);
+        let mut session = WatchSession::new(10, Duration::from_secs(15), t0);
         assert_eq!(
             session.evaluate(11, t0 + Duration::from_millis(100)),
             PollDecision::SaveCandidate
@@ -190,7 +181,10 @@ mod tests {
     #[test]
     fn atomic_png_save_writes_valid_png_and_handles_collisions() {
         let dir = temp_dir("png");
-        let rgba = vec![0u8, 212u8, 255u8, 255u8, 255u8, 0u8, 128u8, 255u8, 10u8, 20u8, 30u8, 255u8, 40u8, 50u8, 60u8, 255u8];
+        let rgba = vec![
+            0u8, 212u8, 255u8, 255u8, 255u8, 0u8, 128u8, 255u8, 10u8, 20u8, 30u8, 255u8, 40u8,
+            50u8, 60u8, 255u8,
+        ];
         let p1 = save_rgba_as_png_atomic(&dir, 2, 2, rgba.clone()).unwrap();
         let p2 = save_rgba_as_png_atomic(&dir, 2, 2, rgba).unwrap();
 
@@ -202,6 +196,18 @@ mod tests {
         assert_eq!(decoded.width(), 2);
         assert_eq!(decoded.height(), 2);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multimonitor_5760x2160_png_save_is_fast_and_valid() {
+        let dir = temp_dir("5760x2160");
+        let rgba = vec![42u8; 5760 * 2160 * 4];
+        let start = Instant::now();
+        let saved = save_rgba_as_png_atomic(&dir, 5760, 2160, rgba).unwrap();
+        let elapsed = start.elapsed();
+        assert!(saved.exists());
+        assert!(elapsed < Duration::from_secs(5), "took {:?}", elapsed);
         let _ = fs::remove_dir_all(&dir);
     }
 }

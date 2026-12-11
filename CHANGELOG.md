@@ -2,6 +2,13 @@
 
 Alle wesentlichen Änderungen an **Omega Pic Receive** werden hier dokumentiert.
 
+## [0.1.1] - 2026-12-11
+
+#### Behoben
+- **Zuverlässige Erfassung bei Folgescreenshots**: Timing-Problem beim Auslesen des vorherigen Zwischenablage-Zustands behoben, das schnelle Screenshots oder unveränderte Bildbereiche fälschlich überspringen konnte.
+- **Schnellere Verarbeitung bei Mehrmonitor-Auflösungen**: PNG-Speicherung großer Screenshots (z. B. 5760x2160) in einen Hintergrund-Worker ausgelagert und auf schnelle verlustfreie Kompression umgestellt, damit die Erfassung nicht blockiert.
+- **Sichtbare Fehlerhinweise**: Fehler beim Lesen der Zwischenablage innerhalb des Zeitfensters werden nach Ablauf sichtbar gemeldet statt still zu verschwinden.
+
 ## [0.1.0] - 2026-12-11
 
 #### Hinzugefügt

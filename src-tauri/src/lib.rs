@@ -4,8 +4,8 @@ mod hotkey;
 mod updater;
 
 use clipboard_watcher::{
-    current_clipboard_sequence, hash_rgba_bytes, save_rgba_as_png_atomic, try_read_clipboard_image,
-    PollDecision, WatchSession,
+    current_clipboard_sequence, save_rgba_as_png_atomic, try_read_clipboard_image, PollDecision,
+    WatchSession,
 };
 use config::{
     config_file_path, default_save_dir, ensure_writable_dir, load_config_from_path,
@@ -286,6 +286,34 @@ fn install_update(app: AppHandle, state: State<'_, Arc<AppRuntime>>) -> Result<(
     state.updater.install_update(&app)
 }
 
+fn append_app_log(msg: &str) {
+    if let Ok(cfg_path) = config_file_path() {
+        if let Some(dir) = cfg_path.parent() {
+            let log_path = dir.join("app.log");
+            if let Ok(meta) = std::fs::metadata(&log_path) {
+                if meta.len() > 131_072 {
+                    let _ = std::fs::remove_file(&log_path);
+                }
+            }
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log_path)
+            {
+                use std::io::Write;
+                let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
+                let _ = writeln!(f, "[{}] {}", ts, msg);
+            }
+        }
+    }
+}
+
+enum ClipboardCaptureOutcome {
+    Saved(PathBuf),
+    NoImage,
+    BusyOrError(String),
+}
+
 fn spawn_hotkey_and_watch_worker(
     app: AppHandle,
     runtime: Arc<AppRuntime>,
@@ -318,13 +346,12 @@ fn spawn_hotkey_and_watch_worker(
                                 continue;
                             }
                             let duration = Duration::from_secs(cfg.watch_window_secs);
-                            let baseline_hash = try_read_clipboard_image()
-                                .ok()
-                                .flatten()
-                                .map(|(_, _, bytes)| hash_rgba_bytes(&bytes));
+                            append_app_log(&format!(
+                                "Trigger detected: baseline_seq={}, window={}s",
+                                baseline_clipboard_seq, cfg.watch_window_secs
+                            ));
                             active_session = Some(WatchSession::new(
                                 baseline_clipboard_seq,
-                                baseline_hash,
                                 duration,
                                 std::time::Instant::now(),
                             ));
@@ -343,6 +370,12 @@ fn spawn_hotkey_and_watch_worker(
                     let current_seq = current_clipboard_sequence();
                     match session.evaluate(current_seq, now) {
                         PollDecision::Expired => {
+                            if let Some(err) = session.last_clipboard_error.take() {
+                                append_app_log(&format!("Watch expired with clipboard error: {}", err));
+                                *runtime.last_error.lock().unwrap() = Some(err);
+                            } else {
+                                append_app_log("Watch expired without new clipboard image");
+                            }
                             active_session = None;
                             *runtime.watching_remaining_secs.lock().unwrap() = 0;
                             emit_state(&app);
@@ -358,61 +391,61 @@ fn spawn_hotkey_and_watch_worker(
                             }
                         }
                         PollDecision::SaveCandidate => {
-                            match try_read_clipboard_image() {
-                                Ok(Some((w, h, bytes))) => {
-                                    let new_hash = hash_rgba_bytes(&bytes);
-                                    if session.last_seen_image_hash == Some(new_hash) {
-                                        session.mark_non_image_seq(current_seq);
-                                        continue;
+                            let cfg = runtime.config.lock().unwrap().clone();
+                            let save_dir = PathBuf::from(&cfg.save_dir);
+                            let capture_res = tokio::task::spawn_blocking(move || {
+                                match try_read_clipboard_image() {
+                                    Ok(Some((w, h, bytes))) => {
+                                        match save_rgba_as_png_atomic(&save_dir, w, h, bytes) {
+                                            Ok(path) => ClipboardCaptureOutcome::Saved(path),
+                                            Err(e) => ClipboardCaptureOutcome::BusyOrError(e),
+                                        }
                                     }
-                                    let cfg = runtime.config.lock().unwrap().clone();
-                                    let save_dir = PathBuf::from(&cfg.save_dir);
-                                    match save_rgba_as_png_atomic(&save_dir, w, h, bytes) {
-                                        Ok(saved_path) => {
-                                            let file_name = saved_path
-                                                .file_name()
-                                                .map(|n| n.to_string_lossy().to_string())
-                                                .unwrap_or_else(|| "Screenshot.png".to_string());
-                                            let info = SavedShotInfo {
-                                                file_name: file_name.clone(),
-                                                full_path: saved_path.to_string_lossy().to_string(),
-                                                saved_at: chrono::Local::now().format("%H:%M:%S").to_string(),
-                                            };
-                                            *runtime.last_saved.lock().unwrap() = Some(info);
-                                            *runtime.last_error.lock().unwrap() = None;
-                                            *runtime.saved_count.lock().unwrap() += 1;
+                                    Ok(None) => ClipboardCaptureOutcome::NoImage,
+                                    Err(e) => ClipboardCaptureOutcome::BusyOrError(e),
+                                }
+                            })
+                            .await;
 
-                                            if cfg.notifications_enabled {
-                                                let _ = app
-                                                    .notification()
-                                                    .builder()
-                                                    .title("Screenshot gespeichert")
-                                                    .body(format!("{} in {}", file_name, cfg.save_dir))
-                                                    .show();
-                                            }
-                                        }
-                                        Err(err) => {
-                                            *runtime.last_error.lock().unwrap() = Some(err.clone());
-                                            if cfg.notifications_enabled {
-                                                let _ = app
-                                                    .notification()
-                                                    .builder()
-                                                    .title("Speichern fehlgeschlagen")
-                                                    .body(err)
-                                                    .show();
-                                            }
-                                        }
+                            match capture_res {
+                                Ok(ClipboardCaptureOutcome::Saved(saved_path)) => {
+                                    let file_name = saved_path
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| "Screenshot.png".to_string());
+                                    append_app_log(&format!(
+                                        "Saved screenshot: {} (seq={} -> {})",
+                                        file_name, session.baseline_seq, current_seq
+                                    ));
+                                    let info = SavedShotInfo {
+                                        file_name: file_name.clone(),
+                                        full_path: saved_path.to_string_lossy().to_string(),
+                                        saved_at: chrono::Local::now().format("%H:%M:%S").to_string(),
+                                    };
+                                    *runtime.last_saved.lock().unwrap() = Some(info);
+                                    *runtime.last_error.lock().unwrap() = None;
+                                    *runtime.saved_count.lock().unwrap() += 1;
+
+                                    if cfg.notifications_enabled {
+                                        let _ = app
+                                            .notification()
+                                            .builder()
+                                            .title("Screenshot gespeichert")
+                                            .body(format!("{} in {}", file_name, cfg.save_dir))
+                                            .show();
                                     }
                                     active_session = None;
                                     *runtime.watching_remaining_secs.lock().unwrap() = 0;
                                     emit_state(&app);
                                 }
-                                Ok(None) => {
-                                    // Non-image clipboard change (e.g., text); keep waiting in window.
+                                Ok(ClipboardCaptureOutcome::NoImage) => {
                                     session.mark_non_image_seq(current_seq);
                                 }
-                                Err(_) => {
-                                    // Transient clipboard lock by another app: retry on next tick.
+                                Ok(ClipboardCaptureOutcome::BusyOrError(err)) => {
+                                    session.last_clipboard_error = Some(err);
+                                }
+                                Err(join_err) => {
+                                    session.last_clipboard_error = Some(format!("Interner Speicherfehler: {}", join_err));
                                 }
                             }
                         }

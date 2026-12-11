@@ -1,5 +1,17 @@
 # Entwicklertagebuch: Omega Pic Receive
 
+## 2026-12-11 — Bugfix `0.1.1`: Zuverlässige Mehrfach- & Großbild-Erfassung
+
+- **Ursache:** Nach dem ersten gespeicherten Screenshot (`5760x2160`) konnte das nachträgliche Auslesen eines `baseline_hash` im Async-Worker bereits den neu geschriebenen Screenshot erfassen (Rennen mit Windows-Zwischenablage) oder identische Desktop-Pixel verwerfen; zudem blockierte Standard-PNG-Kompression für ~50 MB Rohdaten den Watcher-Task synchron.
+- **Was wurde geändert:**
+  - `baseline_hash`-Vergleich aus `clipboard_watcher.rs` und `lib.rs` entfernt; Erfassung stützt sich nun ausschließlich auf die vor `CallNextHookEx` gelesene Windows-Sequenznummer (`GetClipboardSequenceNumber`).
+  - `try_read_clipboard_image` + `save_rgba_as_png_atomic` in `tokio::task::spawn_blocking` ausgelagert und auf schnelle verlustfreie PNG-Kompression (`CompressionType::Fast`, `FilterType::Sub`) umgestellt.
+  - Begrenztes `app.log` sowie sichtbares Nachreichen von Zwischenablage-Lesefehlern bei Zeitfenster-Ablauf ergänzt.
+  - Version auf `0.1.1` erhöht (`package.json`, `Cargo.toml`, `tauri.conf.json`, `CHANGELOG.md`, `CHANGELOG.en.md`) und Release-Workflow auf automatische Changelog-Übernahme umgestellt.
+- **Ausgeführte Prüfungen & Ergebnisse:**
+  - `cargo test --release --manifest-path src-tauri/Cargo.toml`: 14/14 Tests bestanden (inkl. `multimonitor_5760x2160_png_save_is_fast_and_valid`).
+  - Live-Praxistest auf dem Desktop (einschließlich Selbst-Update von `0.1.0` auf `0.1.1` nach Release) steht nach Abschluss des GitHub-Builds zur Bestätigung durch David aus.
+
 ## 2026-12-11 — GitHub-Veröffentlichung `v0.1.0` (Phase 5)
 
 - **Was wurde geändert:**

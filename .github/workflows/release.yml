@@ -69,7 +69,20 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           $version = $tag.TrimStart('v')
-          $notes = "### English`n- **Omega Pic Receive $version**: Initial Windows release with verified SHA-256 checksums.`n`n### Deutsch`n- **Omega Pic Receive $version**: Windows-Release mit geprüfter SHA-256-Prüfsumme."
+          $extract = {
+            param($path, $ver)
+            $raw = Get-Content $path -Raw -Encoding utf8
+            $escaped = [regex]::Escape($ver)
+            if ($raw -match "(?ms)^## \[$escaped\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)") {
+              return $matches[1].Trim()
+            }
+            return ""
+          }
+          $enBody = & $extract "CHANGELOG.en.md" $version
+          $deBody = & $extract "CHANGELOG.md" $version
+          if (-not $enBody) { $enBody = "- **Omega Pic Receive $version**: Windows release build with verified SHA-256 checksums." }
+          if (-not $deBody) { $deBody = "- **Omega Pic Receive $version**: Windows-Release mit geprüfter SHA-256-Prüfsumme." }
+          $notes = "### English`n$enBody`n`n### Deutsch`n$deBody"
           $notes | Out-File -FilePath release_notes.md -Encoding utf8NoBOM
           $assets = @(Get-ChildItem release-assets -File | ForEach-Object { $_.FullName })
           gh release create $tag @assets --title "Omega Pic Receive $version" --notes-file release_notes.md --latest

@@ -1,6 +1,6 @@
 [package]
 name = "omega-pic-receive"
-version = "0.1.0"
+version = "0.1.1"
 description = "Lightweight Windows screenshot-to-folder listener triggered by PrintScreen or custom hotkey"
 authors = ["Omega Projects"]
 license = "MIT"
