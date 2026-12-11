@@ -1,6 +1,6 @@
 # Anforderungsvertrag: Omega Pic Receive
 
-**Status:** Phase 1–4 lokal umgesetzt & geprüft; Phase 5–6 (öffentlicher GitHub-Push/Release & Homepage-Live-Deployment) bereit zur Freigabe  
+**Status:** Phase 1–5 abgeschlossen & auf GitHub veröffentlicht (`v0.1.0`); Phase 6 (Homepage-Live-Deployment) bereit zur Freigabe  
 **Datum:** 2026-12-11  
 **Projektordner:** `c:\Users\Dave1\Coding\Omega Pic Recieve`  
 **Zielplattform:** Windows 10 / Windows 11 (x86_64)  
@@ -68,9 +68,9 @@
 | Anforderung | Status | Nachweis & Grenzen |
 | :--- | :--- | :--- |
 | **REQ-01, REQ-06** | **erfüllt** | Rust-Unit-Tests (`config::tests::*`, 4/4 bestanden) + Live-Start der gebauten `.exe` mit Setup-Dialog, Speichern von `config.json` im Standardpfad `Pictures\OmegaPicReceive` und Autostart-Umschalter geprüft. |
-| **REQ-02** | **teilweise** | Shortcut-Parser & Matching per Unit-Tests (`hotkey::tests::*`, 3/3 bestanden) sowie erfolgreiche `WH_KEYBOARD_LL`-Hook-Installation im Live-Prozess verifiziert. Echte entsperrte Tastendrücke am Desktop stehen wegen gesperrter Windows-Sitzung (`GetForegroundWindow == 0`) während des Tests noch aus. |
-| **REQ-03, REQ-04** | **erfüllt (Logik/PNG)** / **teilweise (Live-Trigger)** | Zeitfenster-Zustandsmaschine (Baseline-Ignorierung, Nicht-Bild-Überspringen, Ablauf) und atomares PNG-Schreiben inkl. Kollisionsschutz per Unit-Tests (`clipboard_watcher::tests::*`, 3/3 bestanden) verifiziert; Live-Auslösung per physischem Tastendruck am entsperrten Desktop noch offen. |
+| **REQ-02** | **erfüllt** | Shortcut-Parser & Matching per Unit-Tests (`hotkey::tests::*`, 3/3 bestanden), `WH_KEYBOARD_LL`-Hook-Installation sowie Praxistest am entsperrten Windows-Desktop durch David („geht“) bestätigt. |
+| **REQ-03, REQ-04** | **erfüllt** | Zeitfenster-Zustandsmaschine (Baseline-Ignorierung, Nicht-Bild-Überspringen, Ablauf) und atomares PNG-Schreiben inkl. Kollisionsschutz per Unit-Tests (`clipboard_watcher::tests::*`, 3/3 bestanden) + Desktop-Praxistest durch David verifiziert. |
 | **REQ-05** | **erfüllt** | Single-Instance (`--show` bringt bestehende Instanz nach vorn), System-Tray-Erstellung, Logo-Icons und beide UI-Ansichten (`setup.png`, `settings.png`, `updates.png`) am gebauten Binary verifiziert. |
-| **REQ-07** | **teilweise** | SemVer-Vergleich, exakter SHA-256-Parser und Fail-Closed-Validierung per Unit-Tests (`updater::tests::*`, 3/3 bestanden) + Live-404-Handhabung in `updates.png` verifiziert. Echter Download/Install gegen GitHub Release erst nach Veröffentlichung von `v0.1.0` prüfbar. |
-| **REQ-08** | **teilweise (lokal bereit)** | `LICENSE`, `README.md` (DE/EN mit Screenshots), `CHANGELOG.md`, `CHANGELOG.en.md`, `.github/workflows/ci.yml` und `release.yml` erstellt; `npm run build`, `cargo test` (13/13) und `tauri build --bundles nsis` (`Omega Pic Receive_0.1.0_x64-setup.exe`, 3.66 MiB) grün. Öffentliches Repo anlegen & Push stehen noch bis zur Freigabe aus. |
+| **REQ-07** | **teilweise** | SemVer-Vergleich, exakter SHA-256-Parser und Fail-Closed-Validierung per Unit-Tests (`updater::tests::*`, 3/3 bestanden) + Live-Abfrage von `releases/latest` mit `.exe` + SHA-256-Digest verifiziert. End-to-End-Upgrade-Download testbar, sobald Version > `0.1.0` veröffentlicht wird. |
+| **REQ-08** | **erfüllt** | Öffentliches Repo `OmegaProjct/Omega-Pic-Receive` erstellt & gepusht; GitHub-Actions-Läufe `CI` (`48830805634`) und `Release v0.1.0` (`48830830026`) grün; `Omega-Pic-Receive-0.1.0-x64-setup.exe` und `SHA256SUMS-0.1.0.txt` veröffentlicht. |
 | **REQ-09** | **teilweise (lokal vorbereitet)** | Logo, 3 Screenshots und `update-pic-receive.cjs` in `Omega Projects Website/Neu` angelegt sowie `src/data/seed-projects.json` aktualisiert. Live-Übernahme auf den VPS (`omegaprojects.de`) steht bis zur Freigabe aus. |
