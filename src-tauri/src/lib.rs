@@ -11,7 +11,7 @@ use config::{
     config_file_path, default_save_dir, ensure_writable_dir, load_config_from_path,
     save_config_to_path, AppConfig, HotkeyConfig,
 };
-use hotkey::{start_keyboard_hook, HotkeyEvent, HotkeyRuntimeConfig, SharedHotkeyState};
+use hotkey::{format_hotkey, start_keyboard_hook, HotkeyEvent, HotkeyRuntimeConfig, SharedHotkeyState};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -43,6 +43,7 @@ pub struct AppStateSnapshot {
     pub recording_hotkey: bool,
     pub last_saved: Option<SavedShotInfo>,
     pub last_error: Option<String>,
+    pub hook_error: Option<String>,
     pub saved_count: u64,
     pub update_info: UpdateInfo,
 }
@@ -54,6 +55,7 @@ pub struct AppRuntime {
     pub watching_remaining_secs: Mutex<u64>,
     pub last_saved: Mutex<Option<SavedShotInfo>>,
     pub last_error: Mutex<Option<String>>,
+    pub hook_error: Mutex<Option<String>>,
     pub saved_count: Mutex<u64>,
     pub updater: Arc<UpdateManager>,
     pub pause_menu_item: Mutex<Option<MenuItem<tauri::Wry>>>,
@@ -73,6 +75,7 @@ impl AppRuntime {
             recording_hotkey,
             last_saved: self.last_saved.lock().unwrap().clone(),
             last_error: self.last_error.lock().unwrap().clone(),
+            hook_error: self.hook_error.lock().unwrap().clone(),
             saved_count: *self.saved_count.lock().unwrap(),
             update_info: self.updater.get_info(),
         }
@@ -217,6 +220,28 @@ fn cancel_hotkey_recording(app: AppHandle, state: State<'_, Arc<AppRuntime>>) ->
 }
 
 #[tauri::command]
+fn set_hotkey(
+    app: AppHandle,
+    state: State<'_, Arc<AppRuntime>>,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    win: bool,
+    key_code: u32,
+) -> Result<AppStateSnapshot, String> {
+    let new_hk = format_hotkey(ctrl, alt, shift, win, key_code)
+        .ok_or_else(|| "Ungültige Taste. Bitte wähle eine normale Taste (ggf. mit Strg/Alt/Umschalt/Win).".to_string())?;
+    state.shared_hotkey.lock().unwrap().recording = false;
+    let mut cfg = state.config.lock().unwrap().clone();
+    cfg.hotkey = new_hk.clone();
+    persist_config(&state, cfg)?;
+    *state.last_error.lock().unwrap() = None;
+    append_app_log(&format!("Hotkey updated via window: {}", new_hk.display));
+    emit_state(&app);
+    Ok(state.snapshot())
+}
+
+#[tauri::command]
 fn reset_default_hotkey(
     app: AppHandle,
     state: State<'_, Arc<AppRuntime>>,
@@ -327,13 +352,25 @@ fn spawn_hotkey_and_watch_worker(
             tokio::select! {
                 Some(event) = rx.recv() => {
                     match event {
+                        HotkeyEvent::HookReady => {
+                            *runtime.hook_error.lock().unwrap() = None;
+                            append_app_log("WH_KEYBOARD_LL hook installed");
+                            emit_state(&app);
+                        }
+                        HotkeyEvent::HookError(err) => {
+                            append_app_log(&format!("Hook error: {}", err));
+                            *runtime.hook_error.lock().unwrap() = Some(err);
+                            emit_state(&app);
+                        }
                         HotkeyEvent::Recorded(new_hk) => {
+                            let label = new_hk.display.clone();
                             let mut cfg = runtime.config.lock().unwrap().clone();
                             cfg.hotkey = new_hk;
                             if let Err(e) = persist_config(&runtime, cfg) {
                                 *runtime.last_error.lock().unwrap() = Some(e);
                             } else {
                                 *runtime.last_error.lock().unwrap() = None;
+                                append_app_log(&format!("Hotkey updated via hook: {}", label));
                             }
                             emit_state(&app);
                         }
@@ -480,6 +517,7 @@ pub fn run() {
         watching_remaining_secs: Mutex::new(0),
         last_saved: Mutex::new(None),
         last_error: Mutex::new(None),
+        hook_error: Mutex::new(None),
         saved_count: Mutex::new(0),
         updater: Arc::new(UpdateManager::new(app_version)),
         pause_menu_item: Mutex::new(None),
@@ -504,6 +542,7 @@ pub fn run() {
             reset_default_save_dir,
             start_hotkey_recording,
             cancel_hotkey_recording,
+            set_hotkey,
             reset_default_hotkey,
             toggle_pause,
             open_save_folder,

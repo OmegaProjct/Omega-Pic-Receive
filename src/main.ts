@@ -66,6 +66,7 @@ interface AppStateSnapshot {
   recordingHotkey: boolean;
   lastSaved?: SavedShotInfo | null;
   lastError?: string | null;
+  hookError?: string | null;
   savedCount: number;
   updateInfo: UpdateInfo;
 }
@@ -76,6 +77,7 @@ let setupDraftAutostart = false;
 let feedbackBanner: { ok: boolean; text: string } | null = null;
 let busyAction = false;
 let activeTab: 'settings' | 'updates' = 'settings';
+let recordingStartHotkeyDisplay: string | null = null;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -106,6 +108,78 @@ async function pickFolder(currentPath: string): Promise<string | null> {
     title: 'Zielordner für Screenshots wählen',
   });
   return typeof selected === 'string' ? selected : null;
+}
+
+const CODE_TO_VK: Record<string, number> = {
+  PrintScreen: 0x2c,
+  Backspace: 0x08,
+  Tab: 0x09,
+  Enter: 0x0d,
+  NumpadEnter: 0x0d,
+  Pause: 0x13,
+  CapsLock: 0x14,
+  Space: 0x20,
+  PageUp: 0x21,
+  PageDown: 0x22,
+  End: 0x23,
+  Home: 0x24,
+  ArrowLeft: 0x25,
+  ArrowUp: 0x26,
+  ArrowRight: 0x27,
+  ArrowDown: 0x28,
+  Insert: 0x2d,
+  Delete: 0x2e,
+  ScrollLock: 0x91,
+  Semicolon: 0xba,
+  Equal: 0xbb,
+  Comma: 0xbc,
+  Minus: 0xbd,
+  Period: 0xbe,
+  Slash: 0xbf,
+  Backquote: 0xdc,
+};
+
+function keyboardEventToVk(e: KeyboardEvent): number | null {
+  const code = e.code;
+  if (CODE_TO_VK[code]) return CODE_TO_VK[code];
+  if (code.startsWith('Key') && code.length === 4) return code.charCodeAt(3);
+  if (code.startsWith('Digit') && code.length === 6) return code.charCodeAt(5);
+  if (code.startsWith('Numpad') && code.length === 7 && code[6] >= '0' && code[6] <= '9') {
+    return 0x60 + Number(code[6]);
+  }
+  const fMatch = /^F([1-9]|1[0-9]|2[0-4])$/.exec(code);
+  if (fMatch) return 0x70 + Number(fMatch[1]) - 1;
+  if (e.keyCode && e.keyCode > 0) return e.keyCode;
+  return null;
+}
+
+function isPureModifierEvent(e: KeyboardEvent): boolean {
+  return (
+    e.key === 'Control' ||
+    e.key === 'Shift' ||
+    e.key === 'Alt' ||
+    e.key === 'Meta' ||
+    e.key === 'AltGraph'
+  );
+}
+
+function syncRecordingFeedback(prev: AppStateSnapshot | null, next: AppStateSnapshot): void {
+  if (prev?.recordingHotkey && !next.recordingHotkey) {
+    const before = recordingStartHotkeyDisplay ?? prev.config.hotkey.display;
+    recordingStartHotkeyDisplay = null;
+    if (next.lastError) {
+      feedbackBanner = { ok: false, text: next.lastError };
+    } else if (next.config.hotkey.display !== before) {
+      feedbackBanner = {
+        ok: true,
+        text: `Neuer Auslöser gespeichert: ${next.config.hotkey.display}`,
+      };
+    } else {
+      feedbackBanner = { ok: true, text: 'Tastenaufnahme abgebrochen.' };
+    }
+  } else if (!prev?.recordingHotkey && next.recordingHotkey) {
+    recordingStartHotkeyDisplay = next.config.hotkey.display;
+  }
 }
 
 async function saveSettingsPatch(patch: Partial<AppConfig>): Promise<void> {
@@ -311,6 +385,9 @@ function renderMainView(root: HTMLElement, state: AppStateSnapshot): void {
   if (state.configError) {
     renderCorruptBanner(root, state.configError);
   }
+  if (state.hookError) {
+    root.appendChild(el('div', 'alert', state.hookError));
+  }
   if (state.lastError) {
     root.appendChild(el('div', 'alert', state.lastError));
   }
@@ -423,10 +500,13 @@ function renderMainView(root: HTMLElement, state: AppStateSnapshot): void {
 
     const keyBtns = el('div', 'row');
     if (state.recordingHotkey) {
-      const cancelBtn = el('button', 'btn btn-danger', 'Aufnahme abbrechen');
+      const cancelBtn = el('button', 'btn btn-danger', 'Aufnahme abbrechen (Esc)');
       cancelBtn.type = 'button';
       cancelBtn.onclick = async () => {
-        appState = await invoke<AppStateSnapshot>('cancel_hotkey_recording');
+        const prev = appState;
+        const next = await invoke<AppStateSnapshot>('cancel_hotkey_recording');
+        appState = next;
+        syncRecordingFeedback(prev, next);
         render();
       };
       keyBtns.appendChild(cancelBtn);
@@ -435,6 +515,7 @@ function renderMainView(root: HTMLElement, state: AppStateSnapshot): void {
       recBtn.type = 'button';
       recBtn.onclick = async () => {
         feedbackBanner = null;
+        recordingStartHotkeyDisplay = state.config.hotkey.display;
         appState = await invoke<AppStateSnapshot>('start_hotkey_recording');
         render();
       };
@@ -451,6 +532,16 @@ function renderMainView(root: HTMLElement, state: AppStateSnapshot): void {
       keyBtns.append(recBtn, defKeyBtn);
     }
     keyCard.appendChild(keyBtns);
+
+    if (state.recordingHotkey) {
+      keyCard.appendChild(
+        el(
+          'p',
+          'meta-line',
+          'Drücke jetzt die gewünschte Taste oder Tastenkombination. Mit Escape (Esc) brichst du die Aufnahme ab.'
+        )
+      );
+    }
 
     const rangeWrap = el('div', 'range-wrap');
     const rangeTop = el('div', 'row');
@@ -652,8 +743,53 @@ async function bootstrap(): Promise<void> {
   appState = await invoke<AppStateSnapshot>('get_app_state');
   render();
 
+  window.addEventListener(
+    'keydown',
+    async (e) => {
+      if (!appState?.recordingHotkey) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.repeat || isPureModifierEvent(e)) return;
+
+      const prev = appState;
+      if (e.key === 'Escape' || e.code === 'Escape') {
+        try {
+          const next = await invoke<AppStateSnapshot>('cancel_hotkey_recording');
+          appState = next;
+          syncRecordingFeedback(prev, next);
+          render();
+        } catch (err) {
+          setBanner(false, String(err));
+        }
+        return;
+      }
+
+      const keyCode = keyboardEventToVk(e);
+      if (!keyCode) return;
+
+      try {
+        const next = await invoke<AppStateSnapshot>('set_hotkey', {
+          ctrl: e.ctrlKey,
+          alt: e.altKey,
+          shift: e.shiftKey,
+          win: e.metaKey,
+          keyCode,
+        });
+        appState = next;
+        syncRecordingFeedback(prev, next);
+        render();
+      } catch (err) {
+        setBanner(false, String(err));
+      }
+    },
+    true
+  );
+
   await listen<AppStateSnapshot>('app-state-changed', (event) => {
+    const prev = appState;
     appState = event.payload;
+    syncRecordingFeedback(prev, appState);
     render();
   });
 

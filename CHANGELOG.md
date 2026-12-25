@@ -2,6 +2,14 @@
 
 Alle wesentlichen Änderungen an **Omega Pic Receive** werden hier dokumentiert.
 
+## [0.1.2] - 2026-12-25
+
+#### Behoben
+- **Zuverlässige Tastenaufnahme & Escape-Abbruch**: Die Tastenaufnahme funktioniert jetzt direkt im Einstellungsfenster – unabhängig davon, ob die Hintergrund-Tastenüberwachung aktiv ist. `Esc` bricht die Aufnahme zuverlässig ab (auch mit gedrückter Zusatztaste).
+- **Sichtbarer Abbruch-Hinweis & Rückmeldung**: Klarer Hinweis zum Abbruch mit `Escape (Esc)` direkt unter den Schaltflächen sowie sichtbare Bestätigung nach dem Speichern oder Abbrechen.
+- **Keine Fehlauslösungen während der Aufnahme**: Abgefangene Tasten (z. B. `Enter` oder `Leertaste`) lösen während der Aufnahme keine Schaltflächen mehr im Fenster aus.
+- **Sichtbare Fehlerhinweise für die Tastenerkennung**: Wenn die Hintergrund-Tastenüberwachung nicht starten kann, wird der Fehler jetzt sichtbar in der App gemeldet und im Protokoll festgehalten.
+
 ## [0.1.1] - 2026-12-11
 
 #### Behoben

@@ -1,5 +1,20 @@
 # Entwicklertagebuch: Omega Pic Receive
 
+## 2026-12-25 — Bugfix: Tastenaufnahme, Escape-Abbruch & Hook-Fehleranzeige
+
+- **Ursache:** Die Tastenaufnahme hing ausschließlich am globalen Windows-Hook (`WH_KEYBOARD_LL`); bei Hook-Ausfall oder Blockade reagierten weder neue Tasten noch Escape, Hook-Fehler gingen unsichtbar nach stderr, während der Aufnahme wurden Tasten an Buttons durchgereicht, und `Esc` mit gedrückter Zusatztaste wurde gebunden statt abzubrechen. Zudem war der Escape-Hinweis nur klein im Badge sichtbar.
+- **Was wurde geändert:**
+  - `src-tauri/src/hotkey.rs`: `HotkeyEvent::HookReady` / `HotkeyEvent::HookError` ergänzt; `Escape` bricht während der Aufnahme immer ab; `state.recording` wird nur bei erfolgreichem Event zurückgesetzt; während der Aufnahme werden abgefangene Tastendrücke (`LRESULT(1)`) nicht ans Fenster durchgereicht.
+  - `src-tauri/src/lib.rs`: `hook_error` in `AppRuntime` und `AppStateSnapshot` aufgenommen, Hook-Start/Fehler und Hotkey-Wechsel ins `app.log` geschrieben sowie Command `set_hotkey` für die direkte Fenster-Aufnahme ergänzt.
+  - `src/main.ts`: Direkte `keydown`-Aufnahme im Capture-Modus (inkl. Escape-Abbruch), sichtbare Hinweiszeile direkt unter den Schaltflächen, `(Esc)` auf dem Abbruch-Button, Speicher-/Abbruch-Rückmeldung als Banner und Anzeige von `hookError`.
+  - Temporär erwogene Dauerüberwachung wurde nach Rücksprache wieder entfernt; Admin-Neustart wird erst nach Praxistest entschieden.
+- **Ausgeführte Prüfungen & Ergebnisse:**
+  - `npm run build` (`tsc && vite build`): bestanden (0 Fehler, 184 ms).
+  - `cargo test --manifest-path src-tauri/Cargo.toml`: 14/14 Unit-Tests bestanden (0 Fehler).
+- **Offene Punkte & Risiken:**
+  - Live-Test beim Nutzer mit Vollbildspiel (insbesondere Test, ob Start per „Als Administrator ausführen“ den blockierten Tastendruck durchlässt) steht noch aus.
+  - Keine neue Release-Version gebaut oder gepusht.
+
 ## 2026-12-11 — Homepage-Live-Veröffentlichung (Phase 6)
 
 - **Was wurde geändert:**

@@ -6,6 +6,8 @@ pub enum HotkeyEvent {
     Triggered { baseline_clipboard_seq: u32 },
     Recorded(HotkeyConfig),
     RecordCancelled,
+    HookReady,
+    HookError(String),
 }
 
 #[derive(Debug, Clone)]
@@ -158,7 +160,7 @@ where
             let msg = wparam.0 as u32;
             let vk = kb.vkCode;
 
-            HOOK_CTX.with(|cell| {
+            let swallow = HOOK_CTX.with(|cell| {
                 if let Some(ctx) = cell.borrow().as_ref() {
                     if msg == WM_KEYUP || msg == WM_SYSKEYUP {
                         ctx.pressed_keys.borrow_mut().remove(&vk);
@@ -183,16 +185,20 @@ where
 
                             let mut state = match ctx.shared.lock() {
                                 Ok(guard) => guard,
-                                Err(_) => return,
+                                Err(_) => return false,
                             };
 
                             if state.recording {
-                                state.recording = false;
-                                drop(state);
-                                if vk == VK_ESCAPE.0 as u32 && !ctrl && !alt && !shift && !win {
+                                if vk == VK_ESCAPE.0 as u32 {
+                                    state.recording = false;
+                                    drop(state);
                                     (ctx.on_event)(HotkeyEvent::RecordCancelled);
+                                    return true;
                                 } else if let Some(hk) = format_hotkey(ctrl, alt, shift, win, vk) {
+                                    state.recording = false;
+                                    drop(state);
                                     (ctx.on_event)(HotkeyEvent::Recorded(hk));
+                                    return true;
                                 }
                             } else if !state.paused
                                 && matches_hotkey(&state.hotkey, vk, ctrl, alt, shift, win)
@@ -206,28 +212,41 @@ where
                         }
                     }
                 }
+                false
             });
+            if swallow {
+                return LRESULT(1);
+            }
         }
         CallNextHookEx(HHOOK::default(), code, wparam, lparam)
     }
 
     let callback: Arc<dyn Fn(HotkeyEvent) + Send + Sync> = Arc::new(on_event);
+    let cb_for_thread = callback.clone();
     std::thread::Builder::new()
         .name("omega-keyboard-hook".to_string())
         .spawn(move || unsafe {
             HOOK_CTX.with(|cell| {
                 *cell.borrow_mut() = Some(HookContext {
                     shared,
-                    on_event: callback,
+                    on_event: cb_for_thread.clone(),
                     pressed_keys: RefCell::new(HashMap::new()),
                 });
             });
 
             let hmod: HMODULE = GetModuleHandleW(None).unwrap_or_default();
             let hook = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), hmod, 0) {
-                Ok(h) => h,
+                Ok(h) => {
+                    cb_for_thread(HotkeyEvent::HookReady);
+                    h
+                }
                 Err(e) => {
-                    eprintln!("[Hotkey] Failed to install WH_KEYBOARD_LL: {:?}", e);
+                    let msg = format!(
+                        "Systemweite Tastenerkennung konnte nicht gestartet werden ({:?}). Bitte prüfe Sicherheitssoftware oder nutze den Vollbild-Modus.",
+                        e
+                    );
+                    eprintln!("[Hotkey] {}", msg);
+                    cb_for_thread(HotkeyEvent::HookError(msg));
                     return;
                 }
             };
@@ -240,7 +259,13 @@ where
 
             let _ = UnhookWindowsHookEx(hook);
         })
-        .expect("Failed to spawn keyboard hook thread");
+        .map(|_| ())
+        .unwrap_or_else(|e| {
+            callback(HotkeyEvent::HookError(format!(
+                "Hintergrund-Thread für Tastenerkennung konnte nicht gestartet werden: {}",
+                e
+            )));
+        });
 }
 
 #[cfg(not(windows))]
